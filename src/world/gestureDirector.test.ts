@@ -29,7 +29,7 @@ test('content cues wait for actual playback and word boundaries; cancellation se
   assert.equal(advance(director, 3, {...speaking,state:'thinking'}).kind,'rest');
   assert.equal(advance(director, .5, speaking).kind,'rest');
   assert.equal(advance(director, .5, {...speaking,charIndex:text.indexOf('Remember')}).kind,'point');
-  const released = advance(director, .4, {...idle,state:'listening'});
+  const released = advance(director, .9, {...idle,state:'listening'});
   assert.equal(released.kind,'rest');
   assert.equal(advance(director, 5, {...idle,state:'listening'}).kind,'rest');
 });
@@ -52,8 +52,28 @@ test('a replacement manual pose settles through rest instead of snapping between
   director.trigger('crossed');
   const release = advance(director, .1);
   assert.equal(release.kind, 'stretch'); assert(release.amount > 0 && release.amount < 1);
-  const replacement = advance(director, .3);
+  const replacement = advance(director, .8);
   assert.equal(replacement.kind, 'crossed'); assert(replacement.amount < .1);
+});
+test('listening interrupts full poses without a fast phase collapse or revived cue', () => {
+  for (const kind of ['point','stretch','crossed'] as const) {
+    const director = new GestureDirector(() => 1);
+    director.trigger(kind);
+    const before = advance(director, 2);
+    assert.equal(before.amount, 1);
+    const listening: GestureInput = {...idle,state:'listening',text:'Remember to stretch.',charIndex:0,speechAge:0,boundaryAge:0};
+    let frame = director.update(0,listening);
+    assert.equal(frame.kind,kind);
+    assert.equal(frame.amount,before.amount,'interrupting must not jump the current pose');
+    for(let i=0;i<120;i++) {
+      const previous = frame;
+      frame = director.update(1/120,listening);
+      assert(frame.amount <= previous.amount,'listening cannot advance or revive a gesture');
+      assert((previous.amount-frame.amount)*120 <= 2,'settling must avoid the old rapid phase collapse');
+    }
+    assert.equal(frame.kind,'rest');
+    assert.equal(advance(director,5,listening).kind,'rest');
+  }
 });
 test('dropped frames cannot leave a clip stuck or make speech timing run in slow motion', () => {
   const director = new GestureDirector(() => 1); director.trigger('stretch');

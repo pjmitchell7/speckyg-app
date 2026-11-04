@@ -1,0 +1,25 @@
+import * as T from 'three';
+import { buildInwardRestPlan } from "./inwardRestPlan.js";
+import { measureUpperBodyAnatomy } from "./upperBodyAnatomy.js";
+import { GOLD_REST_CHAIN_EVIDENCE as chain } from "./goldRestPose.js";
+const basis = (x, z) => new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(x, z.clone().cross(x).normalize(), z)), world = (v) => [v.y, v.z, v.x];
+export function buildGoldCarrierPlan(bounds, raw, openings) {
+    const inward = buildInwardRestPlan(bounds, raw), g = raw.base.retainedMesh.geometry, p = g.getAttribute('position'), ix = g.index, photo = g.getAttribute('sourcePhotoFront'), nail = g.getAttribute('inferredNail'), center = new T.Vector3(), areaNormal = new T.Vector3();
+    let area = 0, count = 0;
+    for (let f = 0; f < ix.count; f += 3) {
+        const ids = [0, 1, 2].map(j => ix.getX(f + j));
+        if (ids.some(id => photo.getX(id) < .999 || nail.getX(id) >= .5))
+            continue;
+        const [a, b, c] = ids.map(id => new T.Vector3().fromBufferAttribute(p, id)), n = b.clone().sub(a).cross(c.clone().sub(a)).multiplyScalar(.5), s = n.length();
+        center.add(a.clone().add(b).add(c).multiplyScalar(s / 3));
+        areaNormal.add(n);
+        area += s;
+        count++;
+    }
+    center.divideScalar(area);
+    areaNormal.normalize();
+    const sourceAxis = center.clone().normalize(), sourceNormal = areaNormal.clone().addScaledVector(sourceAxis, -areaNormal.dot(sourceAxis)).normalize(), gravity = new T.Vector3(0, 0, -1), bodyInward = new T.Vector3(...chain.bodyInward), restNormal = bodyInward.clone().addScaledVector(gravity, -bodyInward.dot(gravity)).normalize(), wristQ = basis(restNormal, gravity).multiply(basis(sourceNormal, sourceAxis).invert()), localGravity = gravity.clone().applyQuaternion(wristQ.clone().invert()), digits = openings.map((opening, branch) => { const anatomy = measureUpperBodyAnatomy(raw, opening), proxRest = new T.Quaternion().setFromUnitVectors(anatomy.jointAxis, localGravity), bodyRest = new T.Quaternion().setFromUnitVectors(anatomy.bodyAxis, localGravity), bodyLocal = proxRest.clone().invert().multiply(bodyRest); function pose(closure) { const prox = new T.Quaternion().slerpQuaternions(new T.Quaternion(), proxRest, closure), body = prox.clone().multiply(new T.Quaternion().slerpQuaternions(new T.Quaternion(), bodyLocal, closure)), joint = anatomy.J.clone().sub(anatomy.P).applyQuaternion(prox).add(anatomy.P); return { prox, body, joint, attachment: anatomy.B.clone().sub(anatomy.J).applyQuaternion(body).add(joint) }; } const rest = pose(1); return { ...anatomy, branch, inward, pose, metadata: { branch, anatomy: anatomy.metadata, proximalRotationDegrees: T.MathUtils.radToDeg(new T.Quaternion().angleTo(proxRest)), bodyRotationDegrees: T.MathUtils.radToDeg(new T.Quaternion().angleTo(bodyRest)), restJoint: rest.joint.toArray(), restAttachment: rest.attachment.toArray(), restTipSourceRoot: anatomy.tip.clone().sub(anatomy.J).applyQuaternion(rest.body).add(rest.joint).applyQuaternion(wristQ).add(new T.Vector3(...chain.W)).toArray(), restAxisSource: anatomy.bodyAxis.clone().applyQuaternion(rest.body).applyQuaternion(wristQ).toArray(), rule: "Reference-derived runtime geometry with inferred hidden anatomy." } }; });
+    function orientation(pointAmount) { return pointAmount === 1 ? new T.Quaternion() : wristQ.clone().slerp(new T.Quaternion(), T.MathUtils.smoothstep(pointAmount, 0, 1)); }
+    const actualRestNormal = areaNormal.clone().applyQuaternion(wristQ), priorNormal = new T.Vector3(-.569103, .822047, .0189826);
+    return { inward, sourceAxis, sourceNormal, center, areaNormal, wristQ, gravity, restNormal, localGravity, digits, orientation, bodyAxis: digits[0].bodyAxis, pose: digits[0].pose, metadata: { scope: "Reference-derived runtime geometry with inferred hidden anatomy.", goldSelection: { triangles: count, area, centroidLocal: center.toArray(), areaNormalLocal: areaNormal.toArray(), rule: "Reference-derived runtime geometry with inferred hidden anatomy." }, sourceGoldAxis: sourceAxis.toArray(), sourceGoldNormal: sourceNormal.toArray(), rootStations: inward.measured.gold.map((v) => ({ name: v.name, native: v.rootNative, point: v.knuckle.toArray() })), restGoldAxisSource: sourceAxis.clone().applyQuaternion(wristQ).toArray(), restGoldFrontNormalSource: actualRestNormal.toArray(), restGoldFrontNormalAppWorld: world(actualRestNormal), bodyInwardSource: restNormal.toArray(), bodyInwardAppWorld: world(restNormal), restNormalInwardDot: actualRestNormal.dot(restNormal), chain, actualWristGravityDegrees: chain.gravityAngle, coordinateCorrection: { priorNormalSource: priorNormal.toArray(), priorNormalAppWorld: world(priorNormal), meaning: 'Prior Gold normal was already mostly horizontal and inward after SourceXYZ->AppZXY, not up/outward. New frame preserves the useful inward attitude while addressing Gold-axis/digit ownership mismatch.' }, digits: digits.map(d => d.metadata), limits: "Interim reference-derived model; hidden anatomy and animation continue to be refined." } };
+}

@@ -42,7 +42,7 @@ export function speechGesture(text: string, mood: Mood): {kind: ActiveGesture; i
 /** One bounded clip at a time. Silence is mostly stillness, with time to settle between poses. */
 export class GestureDirector {
   private active: {kind: ActiveGesture; clock: number; source: GestureFrame['source']} | null = null;
-  private returning: {kind: ActiveGesture; amount: number; clock: number; source: GestureFrame['source']} | null = null;
+  private returning: {kind: ActiveGesture; amount: number; clock: number; duration: number; source: GestureFrame['source']} | null = null;
   private queued: ActiveGesture | null = null;
   private frame: GestureFrame = {kind: 'rest', amount: 0, source: 'rest'};
   private idleTime = 0;
@@ -73,7 +73,14 @@ export class GestureDirector {
     else this.start(kind, 'manual');
   }
   private release() {
-    if (this.frame.kind !== 'rest' && this.frame.amount > 0) this.returning = {...this.frame, kind: this.frame.kind, clock: 0};
+    if (this.frame.kind !== 'rest' && this.frame.amount > 0) {
+      // Stop the old performance immediately, then let the limbs settle. A
+      // fixed .3s return sent fully extended hands across the body too fast.
+      // Scale time with the remaining pose so small movements stay responsive
+      // while a full stretch has a bounded, gentler physical return.
+      this.returning = {...this.frame, kind: this.frame.kind, clock: 0,
+        duration: Math.max(.3, .85 * this.frame.amount)};
+    }
     this.active = null;
   }
   update(delta: number, input: GestureInput): GestureFrame {
@@ -120,8 +127,8 @@ export class GestureDirector {
     this.previousState = input.state; this.previousReply = input.replyId; this.previousPlayback = input.playbackId;
     if (this.returning) {
       this.returning.clock += dt;
-      const amount = this.returning.amount * (1 - smooth(this.returning.clock / .3));
-      if (this.returning.clock < .3) return this.frame = {...this.returning, amount};
+      const amount = this.returning.amount * (1 - smooth(this.returning.clock / this.returning.duration));
+      if (this.returning.clock < this.returning.duration) return this.frame = {...this.returning, amount};
       this.returning = null;
     }
     if (this.queued) { const kind = this.queued; this.queued = null; this.start(kind, 'manual'); }
